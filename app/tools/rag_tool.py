@@ -8,48 +8,44 @@ LangChain Agent (orchestrator) and the LlamaIndex RAG engine (retriever).
 
 Design
 ------
-* The tool is created once and cached so the query engine is not
-  re-initialised on every agent invocation.
-* The ``func`` callable is synchronous; FastAPI's threadpool handles it.
+* When an ``AuthContext`` is available, the query engine is built with
+  metadata filters so only documents the user can access are returned.
+* The tool is created per-request when auth-aware, or cached when not.
 """
 
 from __future__ import annotations
 
-from functools import lru_cache
+from typing import Optional
 
 from langchain.tools import Tool
 
+from app.core.auth_context import AuthContext
 from app.infrastructure.logger import logger
 from app.services.rag_service import setup_query_engine
 
 
-def _query_knowledge_base(question: str) -> str:
-    """Query the LlamaIndex engine and return its string response.
+def _make_query_fn(auth: Optional[AuthContext] = None):
+    """Return a closure that queries the RAG engine with optional auth."""
 
-    This is the callable that LangChain will invoke when the agent
-    decides to use the ``internal_knowledge_base`` tool.
+    def _query(question: str) -> str:
+        logger.debug("RAG Tool invoked | question={q}", q=question)
+        engine = setup_query_engine(auth_context=auth)
+        response = engine.query(question)
+        answer: str = str(response)
+        logger.debug("RAG Tool response | answer={a}", a=answer[:200])
+        return answer
+
+    return _query
+
+
+def get_rag_tool(auth: Optional[AuthContext] = None) -> Tool:
+    """Return the ``internal_knowledge_base`` LangChain Tool.
 
     Parameters
     ----------
-    question:
-        The natural-language query forwarded by the agent.
-
-    Returns
-    -------
-    str
-        The answer produced by the LlamaIndex query engine.
-    """
-    logger.debug("RAG Tool invoked | question={q}", q=question)
-    engine = setup_query_engine()
-    response = engine.query(question)
-    answer: str = str(response)
-    logger.debug("RAG Tool response | answer={a}", a=answer[:200])
-    return answer
-
-
-@lru_cache(maxsize=1)
-def get_rag_tool() -> Tool:
-    """Return the ``internal_knowledge_base`` LangChain Tool (cached singleton).
+    auth:
+        When provided, the RAG query engine will filter results
+        based on the user's roles and permissions.
 
     Returns
     -------
@@ -58,7 +54,7 @@ def get_rag_tool() -> Tool:
     """
     tool = Tool(
         name="internal_knowledge_base",
-        func=_query_knowledge_base,
+        func=_make_query_fn(auth),
         description=(
             "Searches the internal knowledge base (company documents, policies, "
             "FAQs, etc.) to retrieve relevant information. "

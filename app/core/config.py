@@ -28,19 +28,42 @@ class Settings(BaseSettings):
     app_version: str = Field(default="0.1.0")
     log_level: str = Field(default="INFO")
 
-    # ── Auth ──────────────────────────────────────────────────────────────
+    # ── Auth Mode ─────────────────────────────────────────────────────────
+    auth_mode: str = Field(
+        default="api_key",
+        description="Auth mode: 'api_key' (legacy) or 'sso' (JWT-based).",
+    )
+
+    # Legacy API key (used when auth_mode == 'api_key')
     allowed_api_keys: str = Field(
         default="",
         description="Comma-separated list of valid API keys.",
     )
 
+    # SSO / JWT settings (used when auth_mode == 'sso')
+    sso_jwks_url: str = Field(
+        default="",
+        description="JWKS endpoint URL from SSO Provider.",
+    )
+    sso_issuer: str = Field(
+        default="",
+        description="Expected 'iss' claim in JWT.",
+    )
+    sso_audience: str = Field(
+        default="",
+        description="Expected 'aud' claim in JWT.",
+    )
+    sso_algorithm: str = Field(
+        default="RS256",
+        description="JWT signing algorithm.",
+    )
+
     @field_validator("allowed_api_keys")
     @classmethod
-    def _must_have_at_least_one_key(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError(
-                "ALLOWED_API_KEYS must contain at least one API key."
-            )
+    def _validate_api_keys(cls, v: str, info) -> str:
+        """Only require API keys when auth_mode is 'api_key'."""
+        # During validation we can't easily access other fields,
+        # so we defer the "must have at least one key" check to runtime.
         return v
 
     def get_api_key_set(self) -> frozenset[str]:
@@ -58,6 +81,12 @@ class Settings(BaseSettings):
 
     # ── Redis ─────────────────────────────────────────────────────────────
     redis_url: str = Field(default="redis://localhost:6379/0")
+
+    # ── Database ──────────────────────────────────────────────────────────
+    database_url: str = Field(
+        default="sqlite+aiosqlite:///./agentic_rag.db",
+        description="Async SQLAlchemy database URL.",
+    )
 
     # ── Data / RAG ────────────────────────────────────────────────────────
     data_dir: Path = Field(default=Path("./data"))

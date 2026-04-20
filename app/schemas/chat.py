@@ -63,6 +63,13 @@ class ChatResponse(BaseModel):
             "Matches the X-Trace-Id response header."
         ),
     )
+    user_id: str | None = Field(
+        default=None,
+        description=(
+            "Authenticated user ID.  Populated from the SSO JWT 'sub' claim "
+            "or 'anonymous' in legacy api_key mode."
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------

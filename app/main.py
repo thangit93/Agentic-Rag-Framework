@@ -7,10 +7,11 @@ Startup sequence
 ----------------
 1. Load settings from environment / .env file.
 2. Initialise Loguru logger.
-3. Create the FastAPI app instance.
-4. Register ``MonitorMiddleware`` (observability layer).
-5. Include the ``/api/v1/chat`` and ``/api/v1/admin`` routers.
-6. Warm up the Agent and RAG engine (optional, on first request otherwise).
+3. Create database tables (if they don't exist).
+4. Create the FastAPI app instance.
+5. Register ``MonitorMiddleware`` (observability layer).
+6. Include the ``/api/v1/chat`` and ``/api/v1/admin`` routers.
+7. Warm up the Agent and RAG engine (optional, on first request otherwise).
 
 Run
 ---
@@ -52,7 +53,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         version=settings.app_version,
     )
 
-    # 2. Warm up the RAG index so the first request is not slow.
+    # 2. Initialise the database (create tables if they don't exist).
+    try:
+        from app.infrastructure.database import init_db  # noqa: PLC0415
+
+        await init_db()
+    except Exception as exc:  # pragma: no cover
+        logger.warning(
+            "Database init skipped | reason={err}", err=exc
+        )
+
+    # 3. Warm up the RAG index so the first request is not slow.
     #    Comment this out if you prefer lazy initialisation.
     try:
         from app.services.rag_service import setup_query_engine  # noqa: PLC0415
@@ -63,7 +74,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             "RAG warm-up skipped | reason={err}", err=exc
         )
 
-    # 3. Warm up the LangChain agent (builds the executor once).
+    # 4. Warm up the LangChain agent (builds the executor once).
     try:
         from app.services.agent_service import get_agent_executor  # noqa: PLC0415
 
@@ -73,9 +84,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             "Agent warm-up skipped | reason={err}", err=exc
         )
 
-    logger.info("Application ready — listening for requests.")
+    logger.info(
+        "Application ready — auth_mode={mode} | listening for requests.",
+        mode=settings.auth_mode,
+    )
 
     yield  # ← application is running
+
+    # Shutdown: dispose database connections
+    try:
+        from app.infrastructure.database import close_db  # noqa: PLC0415
+
+        await close_db()
+    except Exception as exc:  # pragma: no cover
+        logger.warning("Database close error | reason={err}", err=exc)
 
     logger.info("Application shutting down.")
 
@@ -94,7 +116,7 @@ def create_app() -> FastAPI:
         version=settings.app_version,
         description=(
             "Agentic Rag Framework powered by LangChain (Agent) "
-            "and LlamaIndex (RAG)."
+            "and LlamaIndex (RAG).  Supports SSO/JWT and API-Key auth."
         ),
         lifespan=lifespan,
         docs_url="/docs",
@@ -130,6 +152,7 @@ def create_app() -> FastAPI:
             {
                 "name": settings.app_name,
                 "version": settings.app_version,
+                "auth_mode": settings.auth_mode,
                 "status": "ok",
                 "docs": "/docs",
             }
